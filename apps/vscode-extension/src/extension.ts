@@ -88,7 +88,10 @@ export function activate(context: vscode.ExtensionContext) {
             websocketUrl: config.get<string>('websocketUrl') || 'ws://localhost:8000/ws/client',
             autoConnect: config.get<boolean>('autoConnect') ?? true,
             showNotifications: config.get<boolean>('showNotifications') ?? true,
-            userEmail: config.get<string>('userEmail') || 'developer@example.com'
+            userEmail: config.get<string>('userEmail') || 'developer@example.com',
+            openAiApiKey: config.get<string>('openAiApiKey') || '',
+            openAiBaseUrl: config.get<string>('openAiBaseUrl') || '',
+            openAiModel: config.get<string>('openAiModel') || ''
         };
     }
 
@@ -498,7 +501,7 @@ export function activate(context: vscode.ExtensionContext) {
             </div>
         </div>
         <div id="aiContentArea" class="ai-content">
-            ${formatMarkdown(aiResult?.analysis || '')}
+            ${aiResult?.structured ? renderStructuredSummaryHtml(aiResult.structured) : formatMarkdown(aiResult?.analysis || '')}
         </div>
     </div>
 
@@ -627,7 +630,9 @@ export function activate(context: vscode.ExtensionContext) {
                 runAiBtn.innerHTML = '<span>✨ Run AI Analysis</span>';
                 aiCard.style.display = 'block';
                 aiModelBadge.innerText = msg.result.model || 'OpenAI';
-                aiContentArea.innerHTML = renderMarkdownInBrowser(msg.result.analysis);
+                aiContentArea.innerHTML = msg.result.structured
+                    ? renderStructuredSummaryInBrowser(msg.result.structured)
+                    : renderMarkdownInBrowser(msg.result.analysis);
                 showNotification('AI analysis generated and saved to database!', 'success');
             } else if (msg.type === 'ai_error') {
                 runAiBtn.disabled = false;
@@ -673,6 +678,32 @@ export function activate(context: vscode.ExtensionContext) {
             }
         });
 
+        function renderStructuredSummaryInBrowser(s) {
+            if (!s) return '';
+            const actions = (s.action_items || [])
+                .map(step => '<li style="list-style:none;">⬜ ' + escapeHtmlClient(step) + '</li>')
+                .join('');
+            const tests = (s.testing_strategy || [])
+                .map(test => '<li style="list-style:none;">🧪 ' + escapeHtmlClient(test) + '</li>')
+                .join('');
+            const codeBlock = s.code_guidance
+                ? '<h3>💻 Code Guidance</h3>' + renderMarkdownInBrowser(s.code_guidance)
+                : '';
+
+            return (
+                '<div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">' +
+                    '<span class="badge badge-key">' + escapeHtmlClient(s.ticket_key) + '</span>' +
+                    '<span class="badge" style="background:rgba(49,130,206,0.2); color:#63b3ed;">' + escapeHtmlClient(s.status) + '</span>' +
+                    '<span class="badge" style="background:rgba(221,107,32,0.2); color:#f6ad55;">' + escapeHtmlClient(s.priority) + '</span>' +
+                '</div>' +
+                '<h3>🎯 Summary</h3><p>' + escapeHtmlClient(s.description_summary) + '</p>' +
+                '<h3>🔍 Root Cause</h3><p>' + escapeHtmlClient(s.root_cause) + '</p>' +
+                '<h3>🛠️ Actionable Steps</h3><ul>' + actions + '</ul>' +
+                codeBlock +
+                (tests ? '<h3>🧪 Testing Strategy</h3><ul>' + tests + '</ul>' : '')
+            );
+        }
+
         function renderMarkdownInBrowser(md) {
             if (!md) return '';
             let html = md
@@ -693,6 +724,31 @@ export function activate(context: vscode.ExtensionContext) {
     </script>
 </body>
 </html>`;
+    }
+
+    function renderStructuredSummaryHtml(s: NonNullable<AiAnalysisResult['structured']>): string {
+        const actions = (s.action_items || [])
+            .map(step => `<li style="list-style:none;">⬜ ${escapeHtml(step)}</li>`)
+            .join('');
+        const tests = (s.testing_strategy || [])
+            .map(test => `<li style="list-style:none;">🧪 ${escapeHtml(test)}</li>`)
+            .join('');
+        const codeBlock = s.code_guidance
+            ? `<h3>💻 Code Guidance</h3>${formatMarkdown(s.code_guidance)}`
+            : '';
+
+        return `
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">
+                <span class="badge badge-key">${escapeHtml(s.ticket_key)}</span>
+                <span class="badge" style="background:rgba(49,130,206,0.2); color:#63b3ed;">${escapeHtml(s.status)}</span>
+                <span class="badge" style="background:rgba(221,107,32,0.2); color:#f6ad55;">${escapeHtml(s.priority)}</span>
+            </div>
+            <h3>🎯 Summary</h3><p>${escapeHtml(s.description_summary)}</p>
+            <h3>🔍 Root Cause</h3><p>${escapeHtml(s.root_cause)}</p>
+            <h3>🛠️ Actionable Steps</h3><ul>${actions}</ul>
+            ${codeBlock}
+            ${tests ? `<h3>🧪 Testing Strategy</h3><ul>${tests}</ul>` : ''}
+        `;
     }
 
     function formatMarkdown(text: string): string {
@@ -751,7 +807,7 @@ export function activate(context: vscode.ExtensionContext) {
     }
 
     async function executeAiAnalysis(targetKey: string, prompt?: string, additionalContext?: string) {
-        const { backendUrl } = getConfig();
+        const { backendUrl, openAiApiKey, openAiBaseUrl, openAiModel } = getConfig();
         const activeFile = vscode.window.activeTextEditor?.document.uri.fsPath;
         const repoPath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 
@@ -759,13 +815,22 @@ export function activate(context: vscode.ExtensionContext) {
         currentPanel?.webview.postMessage({ type: 'ai_loading' });
 
         try {
-            const aiPayload = {
+            const aiPayload: Record<string, any> = {
                 ticketKey: targetKey,
                 prompt,
                 additionalContext,
                 activeFile,
                 repoPath
             };
+            if (openAiApiKey.trim()) {
+                aiPayload.openAiApiKey = openAiApiKey.trim();
+            }
+            if (openAiBaseUrl.trim()) {
+                aiPayload.openAiBaseUrl = openAiBaseUrl.trim();
+            }
+            if (openAiModel.trim()) {
+                aiPayload.openAiModel = openAiModel.trim();
+            }
 
             const resp = await fetch(`${backendUrl}/tickets/${encodeURIComponent(targetKey)}/ai-analyze`, {
                 method: 'POST',

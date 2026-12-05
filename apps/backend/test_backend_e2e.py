@@ -56,7 +56,15 @@ def test_full_pipeline():
     print("AI Analysis Success:", ai_resp["success"])
     print("AI Provider:", ai_resp["provider"])
     print("AI Model:", ai_resp["model"])
+    assert "structured" in ai_resp
+    structured = ai_resp["structured"]
+    for required_field in ["ticket_key", "status", "priority", "description_summary", "action_items"]:
+        assert required_field in structured, f"Missing structured field: {required_field}"
+    print("Structured Summary Key/Status/Priority:", structured["ticket_key"], structured["status"], structured["priority"])
     print("AI Analysis Snippet:\n", ai_resp["analysis"][:250], "...\n")
+
+    r_sum = client.post(f"/tickets/{first_ticket_key}/summarize", json=ai_payload)
+    assert r_sum.status_code == 200 and r_sum.json()["structured"]["ticket_key"] == first_ticket_key
 
     print(f"\n--- 6. Testing AI Analysis Stored in DB ---")
     r = client.get(f"/tickets/{first_ticket_key}/ai-analyses")

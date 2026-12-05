@@ -22,7 +22,7 @@ from app.models import (
     FetchJiraTicketRequest,
     CreateTicketRequest
 )
-from app.response_models import DeveloperContextResponse
+from app.response_models import DeveloperContextResponse, AiAnalyzeResponse
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -510,11 +510,12 @@ def submit_developer_context(ticket_key: str, request: DeveloperContextRequest):
 
 # AI Analysis Endpoint (Powered by OpenAI / Free OpenAI API)
 
-@app.post("/tickets/{ticket_key}/ai-analyze")
+@app.post("/tickets/{ticket_key}/ai-analyze", response_model=AiAnalyzeResponse)
+@app.post("/tickets/{ticket_key}/summarize", response_model=AiAnalyzeResponse)
 async def analyze_ticket_with_ai(ticket_key: str, request: Optional[AiAnalyzeRequest] = None):
     """
-    Executes AI analysis for a Jira ticket using OpenAI-compatible API.
-    Uses free OpenAI API when no key is set, or user's custom OpenAI key.
+    Executes LLM-powered ticket summarization and analysis using OpenAI Chat Completions
+    with prompt-engineered structured JSON outputs.
     """
     ticket = database.get_ticket(ticket_key)
     if not ticket:
@@ -544,14 +545,23 @@ async def analyze_ticket_with_ai(ticket_key: str, request: Optional[AiAnalyzeReq
             "branchName": request.branchName or (latest_context.get("branch_name") if latest_context else "")
         }
         custom_prompt = request.prompt
+        openai_api_key = request.openAiApiKey
+        openai_base_url = request.openAiBaseUrl
+        openai_model = request.openAiModel
     else:
         dev_ctx = latest_context
         custom_prompt = None
+        openai_api_key = None
+        openai_base_url = None
+        openai_model = None
 
     result = await ai_service.generate_ai_analysis(
         ticket=ticket,
         developer_context=dev_ctx,
-        custom_prompt=custom_prompt
+        custom_prompt=custom_prompt,
+        openai_api_key=openai_api_key,
+        openai_base_url=openai_base_url,
+        openai_model=openai_model,
     )
     return result
 

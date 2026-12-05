@@ -50,6 +50,20 @@ class AiAnalyzeRequest(BaseModel):
     activeFile: Optional[str] = None
     repoPath: Optional[str] = None
     branchName: Optional[str] = None
+    openAiApiKey: Optional[str] = None
+    openAiBaseUrl: Optional[str] = None
+    openAiModel: Optional[str] = None
+
+
+class StructuredTicketSummary(BaseModel):
+    ticket_key: str
+    status: str
+    priority: str
+    description_summary: str
+    root_cause: str
+    action_items: List[str] = Field(default_factory=list)
+    code_guidance: str = ""
+    testing_strategy: List[str] = Field(default_factory=list)
 
 # Fetch Jira Ticket Request
 

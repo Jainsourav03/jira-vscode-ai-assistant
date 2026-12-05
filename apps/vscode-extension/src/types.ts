@@ -74,9 +74,21 @@ export type ConnectionStatus =
     | 'disconnected'
     | 'error';
 
+export type StructuredTicketSummary = {
+    ticket_key: string;
+    status: string;
+    priority: string;
+    description_summary: string;
+    root_cause: string;
+    action_items: string[];
+    code_guidance?: string;
+    testing_strategy?: string[];
+};
+
 export type AiAnalysisResult = {
     success: boolean;
     ticketKey: string;
+    structured?: StructuredTicketSummary;
     analysis: string;
     provider: string;
     model: string;

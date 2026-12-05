@@ -71,7 +71,10 @@ function activate(context) {
             websocketUrl: config.get('websocketUrl') || 'ws://localhost:8000/ws/client',
             autoConnect: config.get('autoConnect') ?? true,
             showNotifications: config.get('showNotifications') ?? true,
-            userEmail: config.get('userEmail') || 'developer@example.com'
+            userEmail: config.get('userEmail') || 'developer@example.com',
+            openAiApiKey: config.get('openAiApiKey') || '',
+            openAiBaseUrl: config.get('openAiBaseUrl') || '',
+            openAiModel: config.get('openAiModel') || ''
         };
     }
     // Helper: Build Webview HTML
@@ -472,7 +475,7 @@ function activate(context) {
             </div>
         </div>
         <div id="aiContentArea" class="ai-content">
-            ${formatMarkdown(aiResult?.analysis || '')}
+            ${aiResult?.structured ? renderStructuredSummaryHtml(aiResult.structured) : formatMarkdown(aiResult?.analysis || '')}
         </div>
     </div>
 
@@ -601,7 +604,9 @@ function activate(context) {
                 runAiBtn.innerHTML = '<span>✨ Run AI Analysis</span>';
                 aiCard.style.display = 'block';
                 aiModelBadge.innerText = msg.result.model || 'OpenAI';
-                aiContentArea.innerHTML = renderMarkdownInBrowser(msg.result.analysis);
+                aiContentArea.innerHTML = msg.result.structured
+                    ? renderStructuredSummaryInBrowser(msg.result.structured)
+                    : renderMarkdownInBrowser(msg.result.analysis);
                 showNotification('AI analysis generated and saved to database!', 'success');
             } else if (msg.type === 'ai_error') {
                 runAiBtn.disabled = false;
@@ -647,6 +652,32 @@ function activate(context) {
             }
         });
 
+        function renderStructuredSummaryInBrowser(s) {
+            if (!s) return '';
+            const actions = (s.action_items || [])
+                .map(step => '<li style="list-style:none;">⬜ ' + escapeHtmlClient(step) + '</li>')
+                .join('');
+            const tests = (s.testing_strategy || [])
+                .map(test => '<li style="list-style:none;">🧪 ' + escapeHtmlClient(test) + '</li>')
+                .join('');
+            const codeBlock = s.code_guidance
+                ? '<h3>💻 Code Guidance</h3>' + renderMarkdownInBrowser(s.code_guidance)
+                : '';
+
+            return (
+                '<div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">' +
+                    '<span class="badge badge-key">' + escapeHtmlClient(s.ticket_key) + '</span>' +
+                    '<span class="badge" style="background:rgba(49,130,206,0.2); color:#63b3ed;">' + escapeHtmlClient(s.status) + '</span>' +
+                    '<span class="badge" style="background:rgba(221,107,32,0.2); color:#f6ad55;">' + escapeHtmlClient(s.priority) + '</span>' +
+                '</div>' +
+                '<h3>🎯 Summary</h3><p>' + escapeHtmlClient(s.description_summary) + '</p>' +
+                '<h3>🔍 Root Cause</h3><p>' + escapeHtmlClient(s.root_cause) + '</p>' +
+                '<h3>🛠️ Actionable Steps</h3><ul>' + actions + '</ul>' +
+                codeBlock +
+                (tests ? '<h3>🧪 Testing Strategy</h3><ul>' + tests + '</ul>' : '')
+            );
+        }
+
         function renderMarkdownInBrowser(md) {
             if (!md) return '';
             let html = md
@@ -667,6 +698,29 @@ function activate(context) {
     </script>
 </body>
 </html>`;
+    }
+    function renderStructuredSummaryHtml(s) {
+        const actions = (s.action_items || [])
+            .map(step => `<li style="list-style:none;">⬜ ${escapeHtml(step)}</li>`)
+            .join('');
+        const tests = (s.testing_strategy || [])
+            .map(test => `<li style="list-style:none;">🧪 ${escapeHtml(test)}</li>`)
+            .join('');
+        const codeBlock = s.code_guidance
+            ? `<h3>💻 Code Guidance</h3>${formatMarkdown(s.code_guidance)}`
+            : '';
+        return `
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">
+                <span class="badge badge-key">${escapeHtml(s.ticket_key)}</span>
+                <span class="badge" style="background:rgba(49,130,206,0.2); color:#63b3ed;">${escapeHtml(s.status)}</span>
+                <span class="badge" style="background:rgba(221,107,32,0.2); color:#f6ad55;">${escapeHtml(s.priority)}</span>
+            </div>
+            <h3>🎯 Summary</h3><p>${escapeHtml(s.description_summary)}</p>
+            <h3>🔍 Root Cause</h3><p>${escapeHtml(s.root_cause)}</p>
+            <h3>🛠️ Actionable Steps</h3><ul>${actions}</ul>
+            ${codeBlock}
+            ${tests ? `<h3>🧪 Testing Strategy</h3><ul>${tests}</ul>` : ''}
+        `;
     }
     function formatMarkdown(text) {
         if (!text)
@@ -720,7 +774,7 @@ function activate(context) {
         };
     }
     async function executeAiAnalysis(targetKey, prompt, additionalContext) {
-        const { backendUrl } = getConfig();
+        const { backendUrl, openAiApiKey, openAiBaseUrl, openAiModel } = getConfig();
         const activeFile = vscode.window.activeTextEditor?.document.uri.fsPath;
         const repoPath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         outputChannel.appendLine(`Executing AI analysis for ticket ${targetKey}...`);
@@ -733,6 +787,15 @@ function activate(context) {
                 activeFile,
                 repoPath
             };
+            if (openAiApiKey.trim()) {
+                aiPayload.openAiApiKey = openAiApiKey.trim();
+            }
+            if (openAiBaseUrl.trim()) {
+                aiPayload.openAiBaseUrl = openAiBaseUrl.trim();
+            }
+            if (openAiModel.trim()) {
+                aiPayload.openAiModel = openAiModel.trim();
+            }
             const resp = await fetch(`${backendUrl}/tickets/${encodeURIComponent(targetKey)}/ai-analyze`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

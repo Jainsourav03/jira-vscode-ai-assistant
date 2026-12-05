@@ -1,5 +1,6 @@
+from typing import Optional
 from pydantic import BaseModel
-from app.models import JiraTicketEvent
+from app.models import JiraTicketEvent, StructuredTicketSummary
 
 
 class MockTicketResponse(BaseModel):
@@ -14,3 +15,13 @@ class DeveloperContextResponse(BaseModel):
     message: str
     ticketKey: str
     submittedAt: str
+
+
+class AiAnalyzeResponse(BaseModel):
+    success: bool
+    ticketKey: str
+    structured: StructuredTicketSummary
+    analysis: str
+    provider: str
+    model: str
+    createdAt: Optional[str] = None
