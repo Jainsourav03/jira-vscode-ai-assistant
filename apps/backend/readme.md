@@ -80,6 +80,25 @@ http://localhost:8000/docs
 
 ---
 
+## Run with Docker
+
+Build the Docker image from `apps/backend`:
+
+```bash
+docker build -t jira-assistant-backend .
+```
+
+Run the containerized backend (passing secrets via `.env` at runtime, never baked into the image):
+
+```bash
+docker run -p 8000:8000 --env-file .env jira-assistant-backend
+```
+
+> Note: If you don't have a `.env` file yet, copy `.env.example` to `.env` first (`cp .env.example .env`).
+> The VS Code extension connects to the containerized backend at `http://localhost:8000` and `ws://localhost:8000/ws/client`.
+
+---
+
 ## VS Code Client Registration Flow
 
 The VS Code extension connects to backend using WebSocket:

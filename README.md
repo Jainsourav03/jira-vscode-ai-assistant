@@ -109,6 +109,14 @@ source venv/bin/activate
 uvicorn app.main:app --reload
 ```
 
+Or run the Dockerized backend in one command:
+
+```bash
+cd apps/backend
+docker build -t jira-assistant-backend .
+docker run -p 8000:8000 --env-file .env jira-assistant-backend
+```
+
 Expected:
 
 ```text
