@@ -73,6 +73,12 @@ export function activate(context: vscode.ExtensionContext) {
                 statusBarItem.text = '$(warning) Jira Assistant: Error';
                 statusBarItem.tooltip = 'Connection error';
         }
+        if (currentPanel) {
+            currentPanel.webview.postMessage({
+                type: 'connection_status',
+                status: connectionStatus
+            });
+        }
     }
 
     function getConfig() {
@@ -114,6 +120,13 @@ export function activate(context: vscode.ExtensionContext) {
                 </div>
             `).join('')
             : '<p class="empty-text">No comments on this ticket.</p>';
+
+        const connBadge =
+            connectionStatus === 'connected'
+                ? { text: 'Backend Connected', color: '#48bb78', bg: 'rgba(72, 187, 120, 0.15)', border: 'rgba(72, 187, 120, 0.3)' }
+                : connectionStatus === 'connecting'
+                ? { text: 'Connecting...', color: '#ecc94b', bg: 'rgba(236, 201, 75, 0.15)', border: 'rgba(236, 201, 75, 0.3)' }
+                : { text: 'Backend Disconnected', color: '#fc8181', bg: 'rgba(229, 62, 62, 0.15)', border: 'rgba(229, 62, 62, 0.3)' };
 
         return `<!DOCTYPE html>
 <html lang="en">
@@ -399,9 +412,9 @@ export function activate(context: vscode.ExtensionContext) {
         <h1>
             <span>⚡ Jira Assistant</span>
         </h1>
-        <div class="status-badge" style="background: rgba(72, 187, 120, 0.15); color: #48bb78; border: 1px solid rgba(72, 187, 120, 0.3);">
-            <div class="status-dot"></div>
-            <span>Backend Connected</span>
+        <div id="connStatusBadge" class="status-badge" style="background: ${connBadge.bg}; color: ${connBadge.color}; border: 1px solid ${connBadge.border};">
+            <div id="connStatusDot" class="status-dot" style="background: ${connBadge.color};"></div>
+            <span id="connStatusText">${connBadge.text}</span>
         </div>
     </div>
 
@@ -509,8 +522,17 @@ export function activate(context: vscode.ExtensionContext) {
         const copyAiBtn = document.getElementById('copyAiBtn');
         const notificationArea = document.getElementById('notificationArea');
 
+        function escapeHtmlClient(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
         function showNotification(text, type = 'info') {
-            notificationArea.innerHTML = '<div class="alert-box alert-' + type + '">' + text + '</div>';
+            notificationArea.innerHTML = '<div class="alert-box alert-' + escapeHtmlClient(type) + '">' + escapeHtmlClient(text) + '</div>';
             setTimeout(() => {
                 notificationArea.innerHTML = '';
             }, 5000);
@@ -553,6 +575,11 @@ export function activate(context: vscode.ExtensionContext) {
 
         // Submit Context button
         submitBtn.addEventListener('click', () => {
+            const ticketKey = "${escapeHtml(ticketKey)}";
+            if (!ticketKey || ticketKey === 'NO-TICKET') {
+                showNotification('Please fetch or select an active ticket first.', 'error');
+                return;
+            }
             const text = contextBox.value.trim();
             if (!text) {
                 errorMsg.innerText = 'Cannot submit empty developer context.';
@@ -565,7 +592,7 @@ export function activate(context: vscode.ExtensionContext) {
 
             vscode.postMessage({
                 type: 'submit_context',
-                ticketKey: "${escapeHtml(ticketKey)}",
+                ticketKey: ticketKey,
                 additionalContext: text
             });
         });
@@ -590,6 +617,11 @@ export function activate(context: vscode.ExtensionContext) {
             const msg = event.data;
             if (msg.type === 'focusContext') {
                 contextBox.focus();
+            } else if (msg.type === 'ai_loading') {
+                runAiBtn.disabled = true;
+                runAiBtn.innerHTML = '<span class="spinner"></span> Analyzing with AI...';
+                aiCard.style.display = 'block';
+                aiContentArea.innerHTML = '<p style="color: #a78bfa;"><span class="spinner"></span> Consulting AI architecture model for implementation plan, root cause, and test strategy...</p>';
             } else if (msg.type === 'ai_result') {
                 runAiBtn.disabled = false;
                 runAiBtn.innerHTML = '<span>✨ Run AI Analysis</span>';
@@ -600,15 +632,44 @@ export function activate(context: vscode.ExtensionContext) {
             } else if (msg.type === 'ai_error') {
                 runAiBtn.disabled = false;
                 runAiBtn.innerHTML = '<span>✨ Run AI Analysis</span>';
-                aiContentArea.innerHTML = '<p style="color: #fc8181;">' + msg.error + '</p>';
+                aiContentArea.innerHTML = '<p style="color: #fc8181;">' + escapeHtmlClient(msg.error) + '</p>';
                 showNotification('AI analysis failed: ' + msg.error, 'error');
             } else if (msg.type === 'context_submitted') {
                 submitBtn.disabled = false;
                 submitBtn.innerHTML = '<span>💾 Save Context</span>';
                 showNotification('Developer context saved to SQLite database.', 'success');
+            } else if (msg.type === 'context_error') {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<span>💾 Save Context</span>';
+                showNotification(msg.error || 'Failed to save developer context.', 'error');
             } else if (msg.type === 'fetch_complete') {
                 fetchBtn.disabled = false;
                 fetchBtn.innerHTML = '<span>📥 Fetch Ticket</span>';
+            } else if (msg.type === 'connection_status') {
+                const badge = document.getElementById('connStatusBadge');
+                const dot = document.getElementById('connStatusDot');
+                const label = document.getElementById('connStatusText');
+                if (badge && dot && label) {
+                    if (msg.status === 'connected') {
+                        badge.style.background = 'rgba(72, 187, 120, 0.15)';
+                        badge.style.color = '#48bb78';
+                        badge.style.borderColor = 'rgba(72, 187, 120, 0.3)';
+                        dot.style.background = '#48bb78';
+                        label.innerText = 'Backend Connected';
+                    } else if (msg.status === 'connecting') {
+                        badge.style.background = 'rgba(236, 201, 75, 0.15)';
+                        badge.style.color = '#ecc94b';
+                        badge.style.borderColor = 'rgba(236, 201, 75, 0.3)';
+                        dot.style.background = '#ecc94b';
+                        label.innerText = 'Connecting...';
+                    } else {
+                        badge.style.background = 'rgba(229, 62, 62, 0.15)';
+                        badge.style.color = '#fc8181';
+                        badge.style.borderColor = 'rgba(229, 62, 62, 0.3)';
+                        dot.style.background = '#fc8181';
+                        label.innerText = 'Backend Disconnected';
+                    }
+                }
             }
         });
 
@@ -651,6 +712,93 @@ export function activate(context: vscode.ExtensionContext) {
             .replace(/^\* (.*$)/gim, '<li>$1</li>')
             .replace(/^- (.*$)/gim, '<li>$1</li>')
             .replace(/\n/g, '<br/>');
+    }
+
+    async function setActiveTicket(ticket: Ticket, updateHistory = true) {
+        if (latestAiAnalysis && latestAiAnalysis.ticketKey !== ticket.key) {
+            latestAiAnalysis = undefined;
+        }
+        latestTicket = ticket;
+        await context.workspaceState.update('latestTicket', latestTicket);
+
+        if (updateHistory) {
+            recentTickets = recentTickets.filter(item => item.key !== ticket.key);
+            recentTickets.unshift(ticket);
+            recentTickets = recentTickets.slice(0, 10);
+            await context.workspaceState.update('recentTickets', recentTickets);
+        }
+
+        if (currentPanel) {
+            currentPanel.title = `Jira - ${ticket.key}`;
+            currentPanel.webview.html = getWebviewHtml(latestTicket, latestAiAnalysis);
+        }
+    }
+
+    function mapBackendTicket(t: any): Ticket {
+        return {
+            key: t.key,
+            title: t.title,
+            description: t.description,
+            status: t.status,
+            priority: t.priority,
+            url: t.url,
+            assigneeEmail: t.assignee_email,
+            assigneeDisplayName: t.assignee_name,
+            projectKey: t.project_key,
+            receivedAt: new Date().toLocaleString(),
+            comments: (t.comments || []).map((c: string) => ({ body: c }))
+        };
+    }
+
+    async function executeAiAnalysis(targetKey: string, prompt?: string, additionalContext?: string) {
+        const { backendUrl } = getConfig();
+        const activeFile = vscode.window.activeTextEditor?.document.uri.fsPath;
+        const repoPath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+
+        outputChannel.appendLine(`Executing AI analysis for ticket ${targetKey}...`);
+        currentPanel?.webview.postMessage({ type: 'ai_loading' });
+
+        try {
+            const aiPayload = {
+                ticketKey: targetKey,
+                prompt,
+                additionalContext,
+                activeFile,
+                repoPath
+            };
+
+            const resp = await fetch(`${backendUrl}/tickets/${encodeURIComponent(targetKey)}/ai-analyze`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(aiPayload)
+            });
+
+            if (resp.ok) {
+                const result = await resp.json() as AiAnalysisResult;
+                latestAiAnalysis = result;
+                outputChannel.appendLine(`AI Analysis complete via ${result.provider} (${result.model})`);
+                currentPanel?.webview.postMessage({
+                    type: 'ai_result',
+                    result
+                });
+                vscode.window.showInformationMessage(`AI Plan generated for ${targetKey}!`);
+            } else {
+                const errorText = await resp.text();
+                outputChannel.appendLine(`AI endpoint returned error: ${errorText}`);
+                currentPanel?.webview.postMessage({
+                    type: 'ai_error',
+                    error: `Backend AI error: ${errorText}`
+                });
+                vscode.window.showErrorMessage('AI analysis failed. Check Jira Assistant output logs.');
+            }
+        } catch (e) {
+            outputChannel.appendLine(`AI request exception: ${e}`);
+            currentPanel?.webview.postMessage({
+                type: 'ai_error',
+                error: `Request error: ${String(e)}`
+            });
+            vscode.window.showErrorMessage('Could not connect to AI backend endpoint.');
+        }
     }
 
     // Command: openPanel
@@ -699,7 +847,14 @@ export function activate(context: vscode.ExtensionContext) {
 
                     try {
                         const targetKey = message.ticketKey || latestTicket?.key;
-                        const resp = await fetch(`${backendUrl}/tickets/${targetKey}/developer-context`, {
+                        if (!targetKey || targetKey === 'NO-TICKET') {
+                            currentPanel?.webview.postMessage({
+                                type: 'context_error',
+                                error: 'Please fetch or select an active ticket first.'
+                            });
+                            return;
+                        }
+                        const resp = await fetch(`${backendUrl}/tickets/${encodeURIComponent(targetKey)}/developer-context`, {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify(requestPayload)
@@ -712,63 +867,33 @@ export function activate(context: vscode.ExtensionContext) {
                         } else {
                             const errBody = await resp.text();
                             outputChannel.appendLine(`Backend error submitting context: ${errBody}`);
+                            currentPanel?.webview.postMessage({
+                                type: 'context_error',
+                                error: 'Failed to save context to backend.'
+                            });
                             vscode.window.showErrorMessage('Failed to save context to backend.');
                         }
                     } catch (e) {
                         outputChannel.appendLine(`Error submitting context: ${e}`);
+                        currentPanel?.webview.postMessage({
+                            type: 'context_error',
+                            error: 'Network error submitting context.'
+                        });
                         vscode.window.showErrorMessage('Network error submitting context.');
                     }
                     return;
                 }
 
                 if (message.type === 'run_ai') {
-                    const activeFile = vscode.window.activeTextEditor?.document.uri.fsPath;
-                    const repoPath = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
                     const targetKey = message.ticketKey || latestTicket?.key;
-
-                    outputChannel.appendLine(`Executing AI analysis for ticket ${targetKey}...`);
-
-                    try {
-                        const aiPayload = {
-                            ticketKey: targetKey,
-                            prompt: message.prompt,
-                            additionalContext: message.additionalContext,
-                            activeFile: activeFile,
-                            repoPath: repoPath
-                        };
-
-                        const resp = await fetch(`${backendUrl}/tickets/${targetKey}/ai-analyze`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(aiPayload)
-                        });
-
-                        if (resp.ok) {
-                            const result = await resp.json() as AiAnalysisResult;
-                            latestAiAnalysis = result;
-                            outputChannel.appendLine(`AI Analysis complete via ${result.provider} (${result.model})`);
-                            currentPanel?.webview.postMessage({
-                                type: 'ai_result',
-                                result: result
-                            });
-                            vscode.window.showInformationMessage(`AI Plan generated for ${targetKey}!`);
-                        } else {
-                            const errorText = await resp.text();
-                            outputChannel.appendLine(`AI endpoint returned error: ${errorText}`);
-                            currentPanel?.webview.postMessage({
-                                type: 'ai_error',
-                                error: `Backend AI error: ${errorText}`
-                            });
-                            vscode.window.showErrorMessage('AI analysis failed. Check Jira Assistant output logs.');
-                        }
-                    } catch (e) {
-                        outputChannel.appendLine(`AI request exception: ${e}`);
+                    if (!targetKey || targetKey === 'NO-TICKET') {
                         currentPanel?.webview.postMessage({
                             type: 'ai_error',
-                            error: `Request error: ${String(e)}`
+                            error: 'Please fetch or select an active ticket first.'
                         });
-                        vscode.window.showErrorMessage('Could not connect to AI backend endpoint.');
+                        return;
                     }
+                    await executeAiAnalysis(targetKey, message.prompt, message.additionalContext);
                     return;
                 }
 
@@ -786,32 +911,9 @@ export function activate(context: vscode.ExtensionContext) {
 
                         if (resp.ok) {
                             const data = await resp.json() as { ticket: any };
-                            const t = data.ticket;
-                            latestTicket = {
-                                key: t.key,
-                                title: t.title,
-                                description: t.description,
-                                status: t.status,
-                                priority: t.priority,
-                                url: t.url,
-                                assigneeEmail: t.assignee_email,
-                                assigneeDisplayName: t.assignee_name,
-                                projectKey: t.project_key,
-                                receivedAt: new Date().toLocaleString(),
-                                comments: (t.comments || []).map((c: string) => ({ body: c }))
-                            };
-
-                            await context.workspaceState.update('latestTicket', latestTicket);
-                            recentTickets = recentTickets.filter(item => item.key !== latestTicket?.key);
-                            recentTickets.unshift(latestTicket);
-                            recentTickets = recentTickets.slice(0, 10);
-                            await context.workspaceState.update('recentTickets', recentTickets);
-
-                            if (currentPanel) {
-                                currentPanel.title = `Jira - ${latestTicket.key}`;
-                                currentPanel.webview.html = getWebviewHtml(latestTicket, latestAiAnalysis);
-                            }
-                            vscode.window.showInformationMessage(`Fetched Jira ticket ${latestTicket.key}: ${latestTicket.title}`);
+                            const mapped = mapBackendTicket(data.ticket);
+                            await setActiveTicket(mapped);
+                            vscode.window.showInformationMessage(`Fetched Jira ticket ${mapped.key}: ${mapped.title}`);
                         } else {
                             const errBody = await resp.text();
                             outputChannel.appendLine(`Fetch failed: ${errBody}`);
@@ -836,10 +938,7 @@ export function activate(context: vscode.ExtensionContext) {
                 return;
             }
             await vscode.commands.executeCommand('jira-assistant.openPanel');
-            currentPanel?.webview.postMessage({
-                type: 'run_ai',
-                ticketKey: latestTicket.key
-            });
+            await executeAiAnalysis(latestTicket.key);
         }
     );
 
@@ -866,29 +965,10 @@ export function activate(context: vscode.ExtensionContext) {
 
                 if (resp.ok) {
                     const data = await resp.json() as { ticket: any };
-                    const t = data.ticket;
-                    latestTicket = {
-                        key: t.key,
-                        title: t.title,
-                        description: t.description,
-                        status: t.status,
-                        priority: t.priority,
-                        url: t.url,
-                        assigneeEmail: t.assignee_email,
-                        assigneeDisplayName: t.assignee_name,
-                        projectKey: t.project_key,
-                        receivedAt: new Date().toLocaleString(),
-                        comments: (t.comments || []).map((c: string) => ({ body: c }))
-                    };
-
-                    await context.workspaceState.update('latestTicket', latestTicket);
-                    recentTickets = recentTickets.filter(item => item.key !== latestTicket?.key);
-                    recentTickets.unshift(latestTicket);
-                    recentTickets = recentTickets.slice(0, 10);
-                    await context.workspaceState.update('recentTickets', recentTickets);
-
+                    const mapped = mapBackendTicket(data.ticket);
+                    await setActiveTicket(mapped);
                     await vscode.commands.executeCommand('jira-assistant.openPanel');
-                    vscode.window.showInformationMessage(`Loaded Jira ticket ${latestTicket.key}!`);
+                    vscode.window.showInformationMessage(`Loaded Jira ticket ${mapped.key}!`);
                 } else {
                     const err = await resp.text();
                     vscode.window.showErrorMessage(`Jira fetch error: ${err}`);
@@ -931,7 +1011,7 @@ export function activate(context: vscode.ExtensionContext) {
 
             if (!selected) return;
 
-            latestTicket = selected.ticket;
+            await setActiveTicket(selected.ticket, false);
             await vscode.commands.executeCommand('jira-assistant.openPanel');
         }
     );
@@ -952,8 +1032,14 @@ export function activate(context: vscode.ExtensionContext) {
     const reconnectBackend = vscode.commands.registerCommand(
         'jira-assistant.reconnectBackend',
         async () => {
-            socket?.close();
+            if (socket) {
+                isManualDisconnect = true;
+                const oldSocket = socket;
+                socket = undefined;
+                oldSocket.close();
+            }
             connectionStatus = 'disconnected';
+            updateStatusBar();
             await vscode.commands.executeCommand('jira-assistant.connectBackend');
         }
     );
@@ -1079,8 +1165,10 @@ export function activate(context: vscode.ExtensionContext) {
             updateStatusBar();
 
             outputChannel.appendLine(`Connecting to WebSocket: ${websocketUrl}`);
+            let activeSocket: WebSocket;
             try {
-                socket = new WebSocket(websocketUrl);
+                activeSocket = new WebSocket(websocketUrl);
+                socket = activeSocket;
             } catch (err) {
                 connectionStatus = 'disconnected';
                 updateStatusBar();
@@ -1088,23 +1176,29 @@ export function activate(context: vscode.ExtensionContext) {
                 return;
             }
 
-            socket.on('open', () => {
+            activeSocket.on('open', () => {
+                if (socket !== activeSocket) return;
                 connectionStatus = 'connected';
                 updateStatusBar();
                 isAutoConnect = false;
                 reconnectAttempts = 0;
                 outputChannel.appendLine('Connected to backend WebSocket successfully.');
 
-                socket!.send(JSON.stringify({
+                activeSocket.send(JSON.stringify({
                     type: 'client_register',
                     userEmail: userEmail,
                     clientId: clientId
                 }));
             });
 
-            socket.on('message', async (data) => {
+            activeSocket.on('message', async (data) => {
+                if (socket !== activeSocket) return;
                 try {
                     const message = JSON.parse(data.toString());
+                    if (!message || typeof message !== 'object') {
+                        outputChannel.appendLine('Received non-object WebSocket message.');
+                        return;
+                    }
 
                     if (message.type === 'client_registered') {
                         if (message.status === 'success') {
@@ -1116,13 +1210,13 @@ export function activate(context: vscode.ExtensionContext) {
                     }
 
                     if (message.type === 'heartbeat') {
-                        socket?.send(JSON.stringify({ type: 'heartbeat_ack' }));
+                        activeSocket.send(JSON.stringify({ type: 'heartbeat_ack' }));
                         return;
                     }
 
                     // Ticket Assigned Event from WebSocket (via Jira Webhook or direct broadcast)
-                    if (message.event_type === 'ticket_assigned') {
-                        latestTicket = {
+                    if (message.event_type === 'ticket_assigned' && message.ticket_key) {
+                        const incomingTicket: Ticket = {
                             key: message.ticket_key,
                             title: message.ticket_title,
                             description: message.ticket_description,
@@ -1136,21 +1230,15 @@ export function activate(context: vscode.ExtensionContext) {
                             comments: message.comments?.map((b: string) => ({ body: b }))
                         };
 
-                        await context.workspaceState.update('latestTicket', latestTicket);
-                        recentTickets = recentTickets.filter(t => t.key !== latestTicket?.key);
-                        recentTickets.unshift(latestTicket);
-                        recentTickets = recentTickets.slice(0, 10);
-                        await context.workspaceState.update('recentTickets', recentTickets);
+                        await setActiveTicket(incomingTicket);
+                        outputChannel.appendLine(`Ticket received: ${incomingTicket.key} - ${incomingTicket.title}`);
 
-                        if (currentPanel) {
-                            currentPanel.title = `Jira - ${latestTicket.key}`;
-                            currentPanel.webview.html = getWebviewHtml(latestTicket, latestAiAnalysis);
+                        if (!getConfig().showNotifications) {
+                            return;
                         }
 
-                        outputChannel.appendLine(`Ticket received: ${latestTicket.key} - ${latestTicket.title}`);
-
                         const action = await vscode.window.showInformationMessage(
-                            `New Jira ticket: ${latestTicket.key} - ${latestTicket.title}`,
+                            `New Jira ticket: ${incomingTicket.key} - ${incomingTicket.title}`,
                             'Open Ticket & AI Plan',
                             'Run AI',
                             'Open in Jira',
@@ -1161,16 +1249,21 @@ export function activate(context: vscode.ExtensionContext) {
                             await vscode.commands.executeCommand('jira-assistant.openPanel');
                         } else if (action === 'Run AI') {
                             await vscode.commands.executeCommand('jira-assistant.runAi');
-                        } else if (action === 'Open in Jira' && latestTicket.url) {
-                            await vscode.env.openExternal(vscode.Uri.parse(latestTicket.url));
+                        } else if (action === 'Open in Jira' && incomingTicket.url) {
+                            await vscode.env.openExternal(vscode.Uri.parse(incomingTicket.url));
                         }
+                    } else if (message.type === 'error') {
+                        outputChannel.appendLine(`Backend WS error: ${message.message || JSON.stringify(message)}`);
+                    } else {
+                        outputChannel.appendLine(`Unhandled WS message type: ${message.type || message.event_type || 'unknown'}`);
                     }
                 } catch (e) {
                     outputChannel.appendLine(`Error processing message: ${e}`);
                 }
             });
 
-            socket.on('close', () => {
+            activeSocket.on('close', () => {
+                if (socket !== activeSocket) return;
                 connectionStatus = 'disconnected';
                 socket = undefined;
                 updateStatusBar();
@@ -1181,7 +1274,8 @@ export function activate(context: vscode.ExtensionContext) {
                 isManualDisconnect = false;
             });
 
-            socket.on('error', () => {
+            activeSocket.on('error', () => {
+                if (socket !== activeSocket) return;
                 connectionStatus = 'disconnected';
                 updateStatusBar();
                 outputChannel.appendLine('Backend connection error.');
@@ -1224,5 +1318,11 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 export function deactivate() {
+    if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+    }
+    isManualDisconnect = true;
     socket?.close();
+    socket = undefined;
 }

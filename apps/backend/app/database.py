@@ -286,6 +286,16 @@ def insert_ai_analysis(data: Dict[str, Any]) -> Dict[str, Any]:
     if not ticket_key:
         raise ValueError("ticket_key is required")
 
+    # Ensure parent ticket exists so foreign key constraint does not fail
+    if not get_ticket(ticket_key):
+        upsert_ticket({
+            "key": ticket_key,
+            "title": f"Jira Issue {ticket_key}",
+            "description": "Auto-created during AI analysis",
+            "status": "In Progress",
+            "priority": "Medium"
+        })
+
     conn = get_connection()
     try:
         with conn:

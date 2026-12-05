@@ -50,15 +50,20 @@ clients_by_email: Dict[str, List[Dict[str, Any]]] = {}
 # Client Registration & Management
 
 def register_client(email: str, client_id: str, websocket: WebSocket):
-    if email not in clients_by_email:
-        clients_by_email[email] = []
-    clients_by_email[email].append({
+    normalized_email = email.strip().lower()
+    if normalized_email not in clients_by_email:
+        clients_by_email[normalized_email] = []
+    # Replace stale connection with the same client_id if present
+    clients_by_email[normalized_email] = [
+        c for c in clients_by_email[normalized_email] if c["client_id"] != client_id
+    ]
+    clients_by_email[normalized_email].append({
         "client_id": client_id,
         "websocket": websocket,
         "connected_at": datetime.now().isoformat(),
         "last_seen": datetime.now().isoformat()
     })
-    logger.info(f"Client registered: {email} | Client ID: {client_id}")
+    logger.info(f"Client registered: {normalized_email} | Client ID: {client_id}")
 
 
 async def send_ticket_to_clients(ticket_dict: Dict[str, Any]):
@@ -122,7 +127,7 @@ async def websocket_client(websocket: WebSocket):
             })
             return
 
-        email = registration.userEmail
+        email = registration.userEmail.strip().lower()
         client_id = registration.clientId
         register_client(email, client_id, websocket)
 
@@ -468,7 +473,8 @@ def get_developer_contexts(ticket_key: str):
 @app.post("/tickets/{ticket_key}/developer-context", response_model=DeveloperContextResponse)
 def submit_developer_context(ticket_key: str, request: DeveloperContextRequest):
     """Saves developer context into SQLite database."""
-    if not ticket_key.strip():
+    clean_key = ticket_key.strip()
+    if not clean_key or clean_key.upper() == "NO-TICKET":
         return DeveloperContextResponse(
             success=False,
             message="Invalid ticket key",
